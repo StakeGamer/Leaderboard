@@ -674,17 +674,16 @@ tbody tr:hover {
   </div>
 
   <div class="promo-box">
-    <h2>🎁 Stake.us</h2>
+    <h2>📈 Moon.com</h2>
     <div class="promo-steps">
-      ✅ Sign up using code <span>free21</span><br>
-      ✅ Verify your account within 3 days<br>
-      ✅ Receive a claimable $21 coupon<br>
-      ✅ Play your favorite games
+      ✅ Sign up using code <span>cashout</span><br>
+      ✅ Get weekly rewards<br>
+      ✅ Get monthly rewards<br>
+      ✅ Earn <span>3.5% rakeback</span>
     </div>
-    <div class="promo-note">US users only • Code required</div>
+    <div class="promo-note">Trading platform • Use code cashout when signing up</div>
     <div class="promo-actions">
-      <a href="https://discord.gg/g6exqaX8nZ" target="_blank" class="promo-btn secondary">Join Discord</a>
-      <a href="http://stake.us/?c=O02lEJbr&offer=free21" target="_blank" class="promo-btn">Sign Up (Stake.us)</a>
+      <a href="https://moon.com" target="_blank" rel="noopener noreferrer" class="promo-btn">Sign Up (Moon.com)</a>
     </div>
   </div>
 
@@ -699,9 +698,7 @@ tbody tr:hover {
   <div class="premium-join-box">
   <div class="premium-title">🚀 Join the Leaderboard</div>
   <div class="premium-text">
-    Sign up on Stake using code
-    <span class="premium-code">free21</span>
-    and start wagering to climb ranks and earn rewards automatically.
+    Join using the promo code shown above and start earning rewards.
   </div>
 </div>
 </div>
@@ -770,11 +767,10 @@ tbody tr:hover {
 </div>
 
 <script>
-const sheetId = "18OjTP3tfCGNI4R_b0Jo4ShH8x_M0NSXAAgdMGIGq9Jk";
-const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json`;
+const API_URL =
+  "https://stake-gamer-api-df33.vercel.app/api/leaderboard";
 
 function calculatePrize(wager, rank) {
-
   if (wager < 10) return 0;
 
   if (rank === 1) return (wager / 1000) * 5.3;
@@ -785,82 +781,136 @@ function calculatePrize(wager, rank) {
   return (wager / 1000) * 4;
 }
 
-
-// Mask username
 function maskUsername(name) {
   if (!name) return "";
+
   const visible = Math.ceil(name.length / 2);
-  return name.slice(0, visible) + "*".repeat(name.length - visible);
+  return name.slice(0, visible) +
+    "*".repeat(name.length - visible);
 }
 
-fetch(url)
-  .then(res => res.text())
-  .then(text => {
-    const json = JSON.parse(text.substring(47).slice(0, -2));
-    const tbody = document.getElementById("leaderboard");
-    const poolEl = document.getElementById("monthlyTotal");
+async function loadLeaderboard() {
+  const tbody = document.getElementById("leaderboard");
+  const poolEl = document.getElementById("monthlyTotal");
+  const toggleBtn = document.getElementById("toggleBtn");
 
+  if (!tbody) return;
+
+  tbody.innerHTML = `
+    <tr>
+      <td colspan="4">Loading leaderboard...</td>
+    </tr>
+  `;
+
+  try {
+    const response = await fetch(API_URL, { cache: "no-store" });
+
+    if (!response.ok) {
+      throw new Error("API request failed: " + response.status);
+    }
+
+    const result = await response.json();
+
+    if (!result.success || !Array.isArray(result.rows)) {
+      throw new Error("Invalid leaderboard API response");
+    }
+
+    const rows = result.rows
+      .filter(row => row && row.user_name)
+      .sort((a, b) => Number(a.rank) - Number(b.rank))
+      .slice(0, 50);
 
     tbody.innerHTML = "";
     let totalPrizePool = 0;
 
-    // ✅ Filter valid rows ONLY
-    const rows = json.table.rows.filter(
-      r => r.c && r.c[2] && r.c[3]
-    ).slice(0, 50);
-
     rows.forEach((row, index) => {
-      // ✅ SAFE rank (always number)
-      const rank = Number(row.c[4]?.v) || index + 1;
+      const rank = Number(row.rank) || index + 1;
 
-      const username = row.c[2]?.v || "";
-      const wager = Number(row.c[3]?.v) || 0;
-
+      // Prize calculation is based on weighted wager.
+      const wager = Number(row.total_weighted_amount) || 0;
       const prize = calculatePrize(wager, rank);
 
       totalPrizePool += prize;
 
+      const tr = document.createElement("tr");
 
-     const hiddenClass = rank > 20 ? "hidden-row extra-row" : "";
+      if (rank <= 3) {
+        tr.classList.add("rank-" + rank);
+      }
 
-tbody.innerHTML += `
-  <tr class="${rank <= 3 ? `rank-${rank}` : ""} ${hiddenClass}">
+      if (rank > 20) {
+        tr.classList.add("hidden-row", "extra-row");
+      }
 
-          <td class="rank">${rank}</td>
-          <td>${maskUsername(username)}</td>
-          <td class="wager">${Math.floor(wager).toLocaleString()}</td>
-          <td>
-              <div>$${prize.toFixed(2)}</div>
-          </td>
+      const rankCell = document.createElement("td");
+      rankCell.className = "rank";
+      rankCell.textContent = rank;
 
-        </tr>
-      `;
+      const userCell = document.createElement("td");
+      userCell.textContent = maskUsername(row.user_name);
+
+      const wagerCell = document.createElement("td");
+      wagerCell.className = "wager";
+      wagerCell.textContent = Math.floor(wager).toLocaleString();
+
+      const prizeCell = document.createElement("td");
+      prizeCell.textContent = "$" + prize.toFixed(2);
+
+      tr.append(rankCell, userCell, wagerCell, prizeCell);
+      tbody.appendChild(tr);
     });
 
+    if (rows.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="4">No leaderboard entries available.</td>
+        </tr>
+      `;
+    }
+
     if (poolEl) {
+      const start = 0;
+      const end = totalPrizePool;
+      const duration = 1800;
+      const startTime = performance.now();
 
-  let start = 0;
-  const end = totalPrizePool;
-  const duration = 1800;
-  const startTime = performance.now();
+      function animate(now) {
+        const progress = Math.min((now - startTime) / duration, 1);
+        const value = start + (end - start) * progress;
 
-  function animate(now){
-    const progress = Math.min((now - startTime) / duration, 1);
-    const value = start + (end - start) * progress;
+        poolEl.textContent = "$" + value.toFixed(2);
 
-    poolEl.innerHTML = `$${value.toFixed(2)}`;
+        if (progress < 1) {
+          requestAnimationFrame(animate);
+        }
+      }
 
-
-    if(progress < 1){
       requestAnimationFrame(animate);
     }
-  }
 
-  requestAnimationFrame(animate);
+    if (toggleBtn) {
+      toggleBtn.style.display =
+        rows.length > 20 ? "inline-block" : "none";
+    }
+
+  } catch (error) {
+    console.error("Leaderboard error:", error);
+
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="4">
+          Unable to load leaderboard. Please try again later.
+        </td>
+      </tr>
+    `;
+
+    if (poolEl) {
+      poolEl.textContent = "$0.00";
+    }
+  }
 }
 
-  })
-  .catch(err => console.error("Leaderboard error:", err));
+loadLeaderboard();
 </script>
 
 
@@ -957,7 +1007,6 @@ document.addEventListener("click", function (e) {
   
 </body>
 </html>
-
 
 
 
