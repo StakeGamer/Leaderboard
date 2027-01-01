@@ -635,6 +635,12 @@ tbody tr:hover {
   -webkit-tap-highlight-color: transparent;
 }
 
+
+.period-switcher{display:flex;justify-content:center;gap:10px;margin:22px auto 16px;flex-wrap:wrap}
+.period-btn{border:1px solid rgba(59,130,246,.35);background:#111426;color:#cbd5e1;padding:11px 20px;border-radius:10px;font-weight:700;cursor:pointer;transition:.2s}
+.period-btn.active{background:linear-gradient(90deg,#2563eb,#3b82f6);color:#fff;border-color:#60a5fa;box-shadow:0 0 18px rgba(59,130,246,.3)}
+.period-btn:disabled{opacity:.6;cursor:wait}
+
 </style>
 </head>
 
@@ -728,6 +734,12 @@ tbody tr:hover {
 </div>
 
 
+
+  <div class="period-switcher" role="group" aria-label="Choose leaderboard month">
+    <button type="button" id="currentMonthBtn" class="period-btn active">Current Month</button>
+    <button type="button" id="previousMonthBtn" class="period-btn">Previous Month</button>
+  </div>
+
   <div class="table-wrap">
     <table>
       <thead>
@@ -767,150 +779,131 @@ tbody tr:hover {
 </div>
 
 <script>
-const API_URL =
-  "https://stake-gamer-api-df33.vercel.app/api/leaderboard";
+const API_URL = "https://stake-gamer-api-df33.vercel.app/api/leaderboard";
 
 function calculatePrize(wager, rank) {
   if (wager < 10) return 0;
-
-  if (rank === 1) return (wager / 1000) * 5.3;
-  if (rank === 2) return (wager / 1000) * 5.2;
-  if (rank === 3) return (wager / 1000) * 5.1;
-
-  if (rank <= 20) return (wager / 1000) * 4.5;
-  return (wager / 1000) * 4;
+  if (rank === 1) return wager / 1000 * 5.3;
+  if (rank === 2) return wager / 1000 * 5.2;
+  if (rank === 3) return wager / 1000 * 5.1;
+  if (rank <= 20) return wager / 1000 * 4.5;
+  return wager / 1000 * 4;
 }
 
 function maskUsername(name) {
   if (!name) return "";
-
   const visible = Math.ceil(name.length / 2);
-  return name.slice(0, visible) +
-    "*".repeat(name.length - visible);
+  return name.slice(0, visible) + "*".repeat(name.length - visible);
 }
 
-async function loadLeaderboard() {
-  const tbody = document.getElementById("leaderboard");
-  const poolEl = document.getElementById("monthlyTotal");
-  const toggleBtn = document.getElementById("toggleBtn");
+function monthLabel(offset) {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + offset);
+  return d.toLocaleString("en-US", {month:"long", year:"numeric"});
+}
 
+let activePeriod = "currentMonth";
+let expanded = false;
+
+async function loadLeaderboard(period = "currentMonth") {
+  activePeriod = period;
+  const tbody = document.getElementById("leaderboard");
+  const pool = document.getElementById("monthlyTotal");
+  const poolLabel = pool?.previousElementSibling;
+  const toggle = document.getElementById("toggleBtn");
+  const currentBtn = document.getElementById("currentMonthBtn");
+  const previousBtn = document.getElementById("previousMonthBtn");
+  const countdown = document.getElementById("countdown");
+  const title = document.getElementById("leaderboardTitle");
   if (!tbody) return;
 
-  tbody.innerHTML = `
-    <tr>
-      <td colspan="4">Loading leaderboard...</td>
-    </tr>
-  `;
+  const current = period === "currentMonth";
+  const month = monthLabel(current ? 0 : -1);
+  if (title) title.textContent = `${month} Wager Leaderboard`;
+  if (poolLabel) poolLabel.textContent = current ? "🎁 Live Rewards This Month" : "🎁 Rewards Last Month";
+  if (countdown?.parentElement) countdown.parentElement.style.display = current ? "" : "none";
+
+  [currentBtn, previousBtn].forEach(b => {
+    if (!b) return;
+    b.classList.toggle("active", b.id === (current ? "currentMonthBtn" : "previousMonthBtn"));
+    b.disabled = true;
+  });
+  if (toggle) { toggle.style.display = "none"; toggle.textContent = "Show More"; }
+  expanded = false;
+  tbody.innerHTML = `<tr><td colspan="4">Loading ${current ? "current" : "previous"} month...</td></tr>`;
 
   try {
-    const response = await fetch(API_URL, { cache: "no-store" });
-
-    if (!response.ok) {
-      throw new Error("API request failed: " + response.status);
-    }
-
+    const response = await fetch(`${API_URL}?timePeriod=${period}`, {cache:"no-store"});
+    if (!response.ok) throw new Error(`API request failed: ${response.status}`);
     const result = await response.json();
+    if (!result.success || !Array.isArray(result.rows)) throw new Error(result.message || "Invalid API response");
 
-    if (!result.success || !Array.isArray(result.rows)) {
-      throw new Error("Invalid leaderboard API response");
-    }
-
-    const rows = result.rows
-      .filter(row => row && row.user_name)
-      .sort((a, b) => Number(a.rank) - Number(b.rank))
-      .slice(0, 50);
-
+    const rows = result.rows.filter(r => r && r.user_name)
+      .sort((a,b) => Number(a.rank)-Number(b.rank)).slice(0,50);
     tbody.innerHTML = "";
-    let totalPrizePool = 0;
+    let prizePool = 0;
 
-    rows.forEach((row, index) => {
-      const rank = Number(row.rank) || index + 1;
-
-      // Prize calculation is based on weighted wager.
+    rows.forEach((row, i) => {
+      const rank = Number(row.rank) || i+1;
       const wager = Number(row.total_weighted_amount) || 0;
       const prize = calculatePrize(wager, rank);
-
-      totalPrizePool += prize;
+      prizePool += prize;
 
       const tr = document.createElement("tr");
-
-      if (rank <= 3) {
-        tr.classList.add("rank-" + rank);
-      }
-
-      if (rank > 20) {
-        tr.classList.add("hidden-row", "extra-row");
-      }
+      if (rank <= 3) tr.classList.add(`rank-${rank}`);
+      if (rank > 20) tr.classList.add("hidden-row","extra-row");
 
       const rankCell = document.createElement("td");
       rankCell.className = "rank";
       rankCell.textContent = rank;
-
       const userCell = document.createElement("td");
       userCell.textContent = maskUsername(row.user_name);
-
       const wagerCell = document.createElement("td");
       wagerCell.className = "wager";
       wagerCell.textContent = Math.floor(wager).toLocaleString();
-
       const prizeCell = document.createElement("td");
       prizeCell.textContent = "$" + prize.toFixed(2);
-
-      tr.append(rankCell, userCell, wagerCell, prizeCell);
+      tr.append(rankCell,userCell,wagerCell,prizeCell);
       tbody.appendChild(tr);
     });
 
-    if (rows.length === 0) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="4">No leaderboard entries available.</td>
-        </tr>
-      `;
-    }
-
-    if (poolEl) {
-      const start = 0;
-      const end = totalPrizePool;
-      const duration = 1800;
-      const startTime = performance.now();
-
+    if (!rows.length) tbody.innerHTML = `<tr><td colspan="4">No entries found for ${month}.</td></tr>`;
+    if (pool) {
+      const started = performance.now();
       function animate(now) {
-        const progress = Math.min((now - startTime) / duration, 1);
-        const value = start + (end - start) * progress;
-
-        poolEl.textContent = "$" + value.toFixed(2);
-
-        if (progress < 1) {
-          requestAnimationFrame(animate);
-        }
+        const p = Math.min((now-started)/1200,1);
+        pool.textContent = "$" + (prizePool*p).toFixed(2);
+        if (p < 1) requestAnimationFrame(animate);
       }
-
       requestAnimationFrame(animate);
     }
-
-    if (toggleBtn) {
-      toggleBtn.style.display =
-        rows.length > 20 ? "inline-block" : "none";
-    }
-
-  } catch (error) {
-    console.error("Leaderboard error:", error);
-
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="4">
-          Unable to load leaderboard. Please try again later.
-        </td>
-      </tr>
-    `;
-
-    if (poolEl) {
-      poolEl.textContent = "$0.00";
-    }
+    if (toggle) toggle.style.display = rows.length > 20 ? "inline-block" : "none";
+    if (result.last_updated_at) console.info(`${period} data refreshed:`, result.last_updated_at);
+  } catch (err) {
+    console.error(err);
+    tbody.innerHTML = `<tr><td colspan="4">Unable to load ${current ? "current" : "previous"} month leaderboard. Please try again later.</td></tr>`;
+    if (pool) pool.textContent = "$0.00";
+  } finally {
+    [currentBtn,previousBtn].forEach(b => { if (b) b.disabled = false; });
   }
 }
 
-loadLeaderboard();
+document.getElementById("currentMonthBtn")?.addEventListener("click", () => {
+  if (activePeriod !== "currentMonth") loadLeaderboard("currentMonth");
+});
+document.getElementById("previousMonthBtn")?.addEventListener("click", () => {
+  if (activePeriod !== "previousMonth") loadLeaderboard("previousMonth");
+});
+document.getElementById("toggleBtn")?.addEventListener("click", () => {
+  expanded = !expanded;
+  document.querySelectorAll("#leaderboard .extra-row").forEach(row => {
+    row.style.display = expanded ? "table-row" : "none";
+  });
+  document.getElementById("toggleBtn").textContent = expanded ? "Show Less" : "Show More";
+});
+
+loadLeaderboard("currentMonth");
 </script>
 
 
@@ -959,23 +952,7 @@ loadLeaderboard();
   setInterval(updateCountdown, 1000);
 })();
 </script>
-<script>
-document.addEventListener("DOMContentLoaded", () => {
-  const btn = document.getElementById("toggleBtn");
-  let expanded = false;
 
-  btn.addEventListener("click", () => {
-    const extraRows = document.querySelectorAll(".extra-row");
-
-    extraRows.forEach(row => {
-      row.style.display = expanded ? "none" : "table-row";
-    });
-
-    btn.textContent = expanded ? "Show More" : "Show Less";
-    expanded = !expanded;
-  });
-});
-</script>
 
   <script>
 document.addEventListener("click", function (e) {
@@ -1007,6 +984,5 @@ document.addEventListener("click", function (e) {
   
 </body>
 </html>
-
 
 
